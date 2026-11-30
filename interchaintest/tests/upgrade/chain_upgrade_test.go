@@ -18,16 +18,16 @@ import (
 )
 
 const (
-	upgradeName = "v31"
-	// libwasmvm carrying the public Wasmer security fix. Every upgraded node
-	// must report exactly this version or it is still exposed.
+	upgradeName = "v32"
+	// libwasmvm of the v31 security release, unchanged in v32. Every upgraded
+	// node must report exactly this version.
 	expectedLibwasmvmVersion = "3.0.8"
 )
 
 // baseChain is the current version of the chain that will be upgraded from
 var baseChain = ibc.DockerImage{
 	Repository: e2esuite.JunoRepo,
-	Version:    "v30.0.0",
+	Version:    "v31.0.0",
 	UIDGID:     "1025:1025",
 }
 
@@ -40,16 +40,16 @@ func TestUpgradeTestSuite(t *testing.T) {
 	cfg.Images = []ibc.DockerImage{baseChain}
 	// interchaintest's SubmitProposal pays with ChainConfig.GasPrices. Left
 	// empty it falls back to the embedded juno config (0.0025ujuno), which is
-	// below the v30 feemarket floor (0.075ujuno) and the proposal is rejected.
+	// below the v31 feemarket floor (0.075ujuno) and the proposal is rejected.
 	cfg.GasPrices = "0.1" + e2esuite.DefaultDenom
 
 	numValidators := 2
 	numFullNodes := 1
 
-	// The v30 base image already ships every module the suite's default
+	// The v31 base image already contains every module the suite's default
 	// genesis configures (feemarket, feepay, cw-hooks), so keep
 	// DefaultConfig.ModifyGenesis as-is. Overriding it would drop the test
-	// feemarket params and leave the v30 default min gas price in place.
+	// feemarket params and leave the v31 default min gas price in place.
 
 	spec := &interchaintest.ChainSpec{
 		ChainName:     "juno",
@@ -77,7 +77,7 @@ func TestUpgradeTestSuite(t *testing.T) {
 	suite.Run(t, testSuite)
 }
 
-func (s *UpgradeTestSuite) TestV31ChainUpgrade() {
+func (s *UpgradeTestSuite) TestV32ChainUpgrade() {
 	t := s.T()
 	require := s.Require()
 	if testing.Short() {
@@ -104,8 +104,8 @@ func (s *UpgradeTestSuite) TestV31ChainUpgrade() {
 	require.NotNil(initialHookState.Data, "pre-upgrade cw-hooks contract did not record the delegation event")
 	require.Equal(fmt.Sprintf("%d.000000000000000000", initialStakeAmt), initialHookState.Data.Shares)
 
-	// v31 carries no intentional state transformation: capture params that
-	// must survive the upgrade unchanged.
+	// v32 carries no state transformation: capture params that must survive
+	// the upgrade unchanged.
 	feemarketParamsBefore := s.QueryFeemarketParams()
 	cwHooksParamsBefore := s.QueryCwHooksParams()
 	votingSnapshotParamsBefore := s.QueryVotingSnapshotParams()
@@ -132,10 +132,10 @@ func (s *UpgradeTestSuite) TestV31ChainUpgrade() {
 			"node %s runs an unexpected libwasmvm version", node.Name())
 	}
 
-	// params must be unchanged by the v31 handler
-	require.Equal(feemarketParamsBefore, s.QueryFeemarketParams(), "feemarket params changed across v31")
-	require.Equal(cwHooksParamsBefore, s.QueryCwHooksParams(), "cw-hooks params changed across v31")
-	require.Equal(votingSnapshotParamsBefore, s.QueryVotingSnapshotParams(), "voting-snapshot params changed across v31")
+	// params must be unchanged by the v32 handler
+	require.Equal(feemarketParamsBefore, s.QueryFeemarketParams(), "feemarket params changed across v32")
+	require.Equal(cwHooksParamsBefore, s.QueryCwHooksParams(), "cw-hooks params changed across v32")
+	require.Equal(votingSnapshotParamsBefore, s.QueryVotingSnapshotParams(), "voting-snapshot params changed across v32")
 
 	// feemarket must still price fees
 	gasPrice := s.QueryFeemarketGasPrice(s.Denom)

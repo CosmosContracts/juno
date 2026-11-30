@@ -65,9 +65,11 @@ import (
 	endpoints "github.com/CosmosContracts/juno/v31/app/endpoints"
 	wsendpoints "github.com/CosmosContracts/juno/v31/app/endpoints/websocket"
 	"github.com/CosmosContracts/juno/v31/app/keepers"
+	"github.com/CosmosContracts/juno/v31/app/recoverylock"
 	upgrades "github.com/CosmosContracts/juno/v31/app/upgrades"
 	v30 "github.com/CosmosContracts/juno/v31/app/upgrades/v30"
 	v31 "github.com/CosmosContracts/juno/v31/app/upgrades/v31"
+	v32 "github.com/CosmosContracts/juno/v31/app/upgrades/v32"
 	feemarkettypes "github.com/CosmosContracts/juno/v31/x/feemarket/types"
 	streamtypes "github.com/CosmosContracts/juno/v31/x/stream/types"
 )
@@ -91,6 +93,7 @@ var (
 	Upgrades = []upgrades.Upgrade{
 		v30.Upgrade,
 		v31.Upgrade,
+		v32.Upgrade,
 	}
 
 	_ runtime.AppI            = (*App)(nil)
@@ -201,7 +204,10 @@ func New(
 		wasmtypes.MaxWasmSize = int(val)
 	}
 
-	app.configurator = module.NewConfigurator(appCodec, app.MsgServiceRouter(), app.GRPCQueryRouter())
+	// The recovery lock wraps the wasm Msg service registered on the BaseApp
+	// router, which dispatches the top-level messages of a transaction.
+	msgServices := recoverylock.MsgServices{Inner: app.MsgServiceRouter(), L: app.AppKeepers.RecoveryLock}
+	app.configurator = module.NewConfigurator(appCodec, msgServices, app.GRPCQueryRouter())
 	app.ModuleManager = module.NewManager(appModules(app, txConfig, appCodec)...)
 	app.BasicModuleManager = module.NewBasicManagerFromManager(
 		app.ModuleManager,
@@ -276,6 +282,7 @@ func New(
 			},
 			StakingKeeper: *app.AppKeepers.StakingKeeper,
 			BondDenom:     app.GetChainBondDenom(),
+			RecoveryLock:  app.AppKeepers.RecoveryLock,
 
 			IBCKeeper: app.AppKeepers.IBCKeeper,
 

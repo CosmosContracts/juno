@@ -35,3 +35,5 @@ jobs:
       # release cycle and break on go.mod files declaring 1.25+.
       - name: lint
         run: make lint
+      - name: lint recoverylock_test build
+        run: go tool golangci-lint run --config ./.golangci.yml --build-tags recoverylock_test
