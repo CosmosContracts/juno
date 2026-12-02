@@ -1,0 +1,65 @@
+{
+ "recovery_address": "juno1ng0kmvd2rz7mzh9x6227n8mqc43whn587pkxgw",
+ "fee_payers": [
+  "juno1mhwea2pnk7td6pt44fwl2r8vx4nhm2dchryru8",
+  "juno1m0rl5rjq8djmzm9heqzhwlxd8l7aj4v36j4r2a"
+ ],
+ "activation_height": 44510000,
+ "expiry_time": 1804636800,
+ "activation_time_estimate": 1796695200,
+ "unbonding_seconds": 2419200,
+ "estimate_ref_height": 44239139,
+ "estimate_ref_time": 1795976371,
+ "list_sha256": "8402656701607d8233415dd4f328da095b473a841d509c3eb4b017e276d2926b",
+ "list_count": 2860,
+ "exit_codes": [
+  {
+   "code_id": 430,
+   "checksum": "264faed30db4e8bd4ea76cbb3ef6c20a64b46d57b798f948eeb9a2eb88f5912a",
+   "kind": "cw20-stake"
+  },
+  {
+   "code_id": 1355,
+   "checksum": "9dfbc7104ac69c1ea63ec9767047c567497a21cecda45b2f47d7fbd916a987a1",
+   "kind": "wynd-stake"
+  },
+  {
+   "code_id": 1416,
+   "checksum": "ceefb3adaa44947edf716e622deb159f3501da19622711d5d408c4f42b1ee0af",
+   "kind": "cw20-stake-external-rewards"
+  },
+  {
+   "code_id": 2291,
+   "checksum": "1978053dae68c037d98a2d60e5abd463a7330e0408d8b36c3e9f545701958a15",
+   "kind": "wyndex-stake"
+  },
+  {
+   "code_id": 2444,
+   "checksum": "8348cb9e063586b5747091507db9fa2e9b5fc3c19527d2d460df2f874bcf8906",
+   "kind": "cw20-stake"
+  },
+  {
+   "code_id": 2465,
+   "checksum": "fdcf5e9c5e1bac3cadcce13072142293d76a72d7da4a35410971e740e11dcbb4",
+   "kind": "dao-voting-cw721-staked"
+  },
+  {
+   "code_id": 4056,
+   "checksum": "81b37f9db40001ecc849f74bf9a2070c18cab36c926cbed30c013060c5b6f00a",
+   "kind": "dao-voting-cw721-staked"
+  },
+  {
+   "code_id": 4057,
+   "checksum": "564c00eecf519632635d3f4ed777ec4425ee102c6c9bb5fa08d8a113eaa92ecf",
+   "kind": "dao-voting-token-staked"
+  },
+  {
+   "code_id": 4879,
+   "checksum": "a0c2ddd47ce95ba97f5f1e020ec69cd50230b67c0eac0499ea181c8e5daa313b",
+   "kind": "dao-voting-token-staked"
+  }
+ ],
+ "exit_codes_sha256": "565a7f62d3499de24f69f2a6225d551c6ca05caad57b13b957565ae7b7e1f867",
+ "exit_code_count": 9,
+ "test_values": false
+}

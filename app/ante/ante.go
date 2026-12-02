@@ -18,6 +18,7 @@ import (
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 
 	decorators "github.com/CosmosContracts/juno/v31/app/ante/decorators"
+	"github.com/CosmosContracts/juno/v31/app/recoverylock"
 	feemarketkeeper "github.com/CosmosContracts/juno/v31/x/feemarket/keeper"
 	feepaykeeper "github.com/CosmosContracts/juno/v31/x/feepay/keeper"
 	feeshareante "github.com/CosmosContracts/juno/v31/x/feeshare/ante"
@@ -34,6 +35,7 @@ type HandlerOptions struct {
 	BankKeeper    bankkeeper.Keeper
 	StakingKeeper stakingkeeper.Keeper
 	BondDenom     string
+	RecoveryLock  *recoverylock.Lock
 
 	// ibc
 	IBCKeeper *ibckeeper.Keeper
@@ -71,6 +73,11 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 		sigGasConsumer = ante.DefaultSigVerificationGasConsumer
 	}
 
+	feegrantKeeper := options.FeegrantKeeper
+	if feegrantKeeper != nil {
+		feegrantKeeper = recoverylock.FeeGrants{FeegrantKeeper: feegrantKeeper, L: options.RecoveryLock}
+	}
+
 	anteDecorators := []sdk.AnteDecorator{
 		// outermost AnteDecorator. SetUpContext must be called first
 		ante.NewSetUpContextDecorator(),
@@ -92,6 +99,8 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 		ante.NewValidateMemoDecorator(options.AccountKeeper),
 		ante.NewConsumeGasForTxSizeDecorator(options.AccountKeeper),
 
+		recoverylock.Decorator{L: options.RecoveryLock},
+
 		// DeductFeeDecorator handles the fee deduction logic.
 		// It includes correct fee routing for fee pay transactions
 		// every actual fee transfer will be handled by the Feemarket Post Handler
@@ -100,13 +109,13 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 			options.FeemarketKeeper,
 			options.AccountKeeper,
 			options.BankKeeper,
-			options.FeegrantKeeper,
+			feegrantKeeper,
 			options.BondDenom,
 			options.BypassMinFeeMsgTypes,
 			ante.NewDeductFeeDecorator(
 				options.AccountKeeper,
 				options.BankKeeper,
-				options.FeegrantKeeper,
+				feegrantKeeper,
 				options.TxFeeChecker,
 			),
 		),
@@ -119,6 +128,10 @@ func NewAnteHandler(options HandlerOptions) (sdk.AnteHandler, error) {
 		ante.NewSigGasConsumeDecorator(options.AccountKeeper, sigGasConsumer),
 		ante.NewSigVerificationDecorator(options.AccountKeeper, options.SignModeHandler),
 		ante.NewIncrementSequenceDecorator(options.AccountKeeper),
+
+		// recovery lock checks that read contract state run after the fee is
+		// deducted and the signatures are verified
+		recoverylock.ContractDecorator{L: options.RecoveryLock},
 
 		// ibc
 		ibcante.NewRedundantRelayDecorator(options.IBCKeeper),

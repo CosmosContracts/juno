@@ -2,8 +2,10 @@ package keepers
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"path"
+	"slices"
 
 	"github.com/CosmWasm/wasmd/x/wasm"
 	wasmkeeper "github.com/CosmWasm/wasmd/x/wasm/keeper"
@@ -65,6 +67,7 @@ import (
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
+	"github.com/CosmosContracts/juno/v31/app/recoverylock"
 	"github.com/CosmosContracts/juno/v31/wasmbindings"
 	junoburn "github.com/CosmosContracts/juno/v31/x/burn"
 	clockkeeper "github.com/CosmosContracts/juno/v31/x/clock/keeper"
@@ -118,6 +121,7 @@ var maccPerms = map[string][]string{
 }
 
 type AppKeepers struct {
+	RecoveryLock *recoverylock.Lock
 	// keys to access the substores
 	keys    map[string]*storetypes.KVStoreKey
 	memKeys map[string]*storetypes.MemoryStoreKey
@@ -239,11 +243,23 @@ func NewAppKeepers(
 		bApp.Logger(),
 	)
 
+	moduleAddresses := make(map[string]bool, len(maccPerms))
+	for _, name := range slices.Sorted(maps.Keys(maccPerms)) {
+		moduleAddresses[authtypes.NewModuleAddress(name).String()] = true
+	}
+	distribution := &recoverylock.LazyDistribution{}
+	lockWasm := &recoverylock.LazyWasm{}
+	lockConfig := recoverylock.MustConfig(ac, moduleAddresses, bApp.Logger())
+	lock := recoverylock.New(lockConfig, appCodec, ac, distribution, lockWasm, bApp.LastBlockHeight)
+	appKeepers.RecoveryLock = lock
+	appKeepers.BankKeeper.AppendSendRestriction(lock.SendRestriction())
+	router := recoverylock.Router{Inner: bApp.MsgServiceRouter(), L: lock}
+
 	stakingKeeper := stakingkeeper.NewKeeper(
 		appCodec,
 		runtime.NewKVStoreService(appKeepers.keys[stakingtypes.StoreKey]),
 		appKeepers.AccountKeeper,
-		appKeepers.BankKeeper,
+		recoverylock.StakingBank{BankKeeper: appKeepers.BankKeeper, L: lock},
 		govModAddress,
 		authcodec.NewBech32Codec(sdk.GetConfig().GetBech32ValidatorAddrPrefix()),
 		authcodec.NewBech32Codec(sdk.GetConfig().GetBech32ConsensusAddrPrefix()),
@@ -268,6 +284,8 @@ func NewAppKeepers(
 		authtypes.FeeCollectorName,
 		govModAddress,
 	)
+
+	distribution.Keeper = &appKeepers.DistrKeeper
 
 	appKeepers.SlashingKeeper = slashingkeeper.NewKeeper(
 		appCodec,
@@ -315,7 +333,7 @@ func NewAppKeepers(
 	appKeepers.AuthzKeeper = authzkeeper.NewKeeper(
 		runtime.NewKVStoreService(appKeepers.keys[authzkeeper.StoreKey]),
 		appCodec,
-		bApp.MsgServiceRouter(),
+		router,
 		appKeepers.AccountKeeper,
 	)
 
@@ -334,7 +352,7 @@ func NewAppKeepers(
 		appKeepers.BankKeeper,
 		stakingKeeper,
 		appKeepers.DistrKeeper,
-		bApp.MsgServiceRouter(),
+		router,
 		govConfig,
 		govModAddress,
 	)
@@ -354,7 +372,7 @@ func NewAppKeepers(
 	// The contract keeper needs to be set later
 	appKeepers.HooksICS4Wrapper = ibchooks.NewICS4Middleware(
 		appKeepers.IBCKeeper.ChannelKeeper,
-		appKeepers.Ics20WasmHooks,
+		recoverylock.IBCHooks{WasmHooks: appKeepers.Ics20WasmHooks, L: lock},
 	)
 
 	// Initialize packet forward middleware router (PFM v10: KVStoreService)
@@ -376,7 +394,7 @@ func NewAppKeepers(
 		// The ICS4Wrapper is replaced by the PacketForwardKeeper instead of the channel so that sending can be overridden by the middleware
 		appKeepers.PacketForwardKeeper,
 		appKeepers.IBCKeeper.ChannelKeeper,
-		bApp.MsgServiceRouter(),
+		router,
 		appKeepers.AccountKeeper,
 		appKeepers.BankKeeper,
 		govModAddress,
@@ -396,7 +414,7 @@ func NewAppKeepers(
 		appKeepers.HooksICS4Wrapper,
 		appKeepers.IBCKeeper.ChannelKeeper,
 		appKeepers.AccountKeeper,
-		bApp.MsgServiceRouter(),
+		router,
 		bApp.GRPCQueryRouter(),
 		govModAddress,
 	)
@@ -408,7 +426,7 @@ func NewAppKeepers(
 		nil,
 		appKeepers.IBCKeeper.ChannelKeeper, // ics4Wrapper (was IBCFeeKeeper before 29-fee removal)
 		appKeepers.IBCKeeper.ChannelKeeper,
-		bApp.MsgServiceRouter(),
+		router,
 		govModAddress,
 	)
 
@@ -494,6 +512,10 @@ func NewAppKeepers(
 	})
 	wasmOpts = append(wasmOpts, burnMessageHandler)
 
+	wasmOpts = append(wasmOpts, wasmkeeper.WithMessageHandlerDecorator(func(next wasmkeeper.Messenger) wasmkeeper.Messenger {
+		return recoverylock.WasmMessenger{Next: next, Lock: lock}
+	}))
+
 	wasmOpts = append(wasmOpts, wasmkeeper.WithGasRegister(NewJunoWasmGasRegister()))
 
 	wasmer, err := wasmvm.NewVM(wasmDir, wasmCapabilities, 32, wasmConfig.ContractDebugMode, wasmConfig.MemoryCacheSize)
@@ -515,7 +537,7 @@ func NewAppKeepers(
 		appKeepers.IBCKeeper.ChannelKeeper,
 		appKeepers.IBCKeeper.ChannelKeeperV2,
 		appKeepers.TransferKeeper,
-		bApp.MsgServiceRouter(),
+		router,
 		bApp.GRPCQueryRouter(),
 		dataDir,
 		wasmConfig,
@@ -524,6 +546,7 @@ func NewAppKeepers(
 		govModAddress,
 		wasmOpts...,
 	)
+	lockWasm.Keeper = &appKeepers.WasmKeeper
 
 	appKeepers.FeePayKeeper = feepaykeeper.NewKeeper(
 		appCodec,
@@ -534,6 +557,8 @@ func NewAppKeepers(
 		bondDenom,
 		govModAddress,
 	)
+
+	lock.SetContractQuerier(&appKeepers.WasmKeeper)
 
 	// set the contract keeper for the Ics20WasmHooks
 	appKeepers.ContractKeeper = wasmkeeper.NewDefaultPermissionKeeper(appKeepers.WasmKeeper)
@@ -589,6 +614,7 @@ func NewAppKeepers(
 	// this must be at the end so CWHooksKeeper can use the contractKeeper
 	stakingKeeper.SetHooks(
 		stakingtypes.NewMultiStakingHooks(
+			recoverylock.StakingHooks{L: lock, D: appKeepers.DistrKeeper},
 			appKeepers.DistrKeeper.Hooks(),
 			appKeepers.SlashingKeeper.Hooks(),
 			appKeepers.CWHooksKeeper.StakingHooks(),

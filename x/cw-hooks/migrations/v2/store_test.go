@@ -13,6 +13,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/runtime"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	"github.com/CosmosContracts/juno/v31/cmd/junod/cmd"
 	"github.com/CosmosContracts/juno/v31/testutil/setup"
 	v2 "github.com/CosmosContracts/juno/v31/x/cw-hooks/migrations/v2"
 	"github.com/CosmosContracts/juno/v31/x/cw-hooks/types"
@@ -20,6 +21,13 @@ import (
 
 func TestMigrateStoreToCollections(t *testing.T) {
 	t.Parallel()
+
+	// the app validates the embedded recovery lock addresses with the
+	// account prefix of the global config
+	cfg := sdk.GetConfig()
+	cfg.SetBech32PrefixForAccount(cmd.Bech32PrefixAccAddr, cmd.Bech32PrefixAccPub)
+	cfg.SetBech32PrefixForValidator(cmd.Bech32PrefixValAddr, cmd.Bech32PrefixValPub)
+	cfg.SetBech32PrefixForConsensusNode(cmd.Bech32PrefixConsAddr, cmd.Bech32PrefixConsPub)
 
 	app := setup.Setup(false, t.TempDir(), "cwhooks-migration-test", t)
 	ctx := app.NewContextLegacy(false, tmproto.Header{})

@@ -49,6 +49,8 @@ jobs:
           exit 1
       - name: Test
         run: go test ./...
+      - name: Test recovery lock recoverylock_test build
+        run: go test -tags recoverylock_test ./app/recoverylock/...
 
   tidy:
     runs-on: ubuntu-latest
