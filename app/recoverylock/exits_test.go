@@ -288,3 +288,48 @@ func mustString(t *testing.T, b []byte) string {
 	require.NoError(t, err)
 	return s
 }
+
+// innerWasm counts the contract executes that reach it.
+type innerWasm struct {
+	wasmtypes.MsgServer
+	executes int
+}
+
+func (s *innerWasm) ExecuteContract(context.Context, *wasmtypes.MsgExecuteContract) (*wasmtypes.MsgExecuteContractResponse, error) {
+	s.executes++
+	return &wasmtypes.MsgExecuteContractResponse{}, nil
+}
+
+// TestWasmMsgServerChecksCurrentCode checks that WasmMsgServer applies the
+// contract exit rule of a listed sender to the code the contract runs when
+// the execute runs, so a migration earlier in the transaction is seen.
+func TestWasmMsgServerChecksCurrentCode(t *testing.T) {
+	listed := bytes.Repeat([]byte{1}, core.AddrLen)
+	recovery := bytes.Repeat([]byte{2}, core.AddrLen)
+	payer := bytes.Repeat([]byte{3}, core.AddrLen)
+	contract := bytes.Repeat([]byte{4}, 32)
+	cfg, err := core.NewConfig([][]byte{listed}, recovery, [][]byte{payer}, 2, 1000)
+	require.NoError(t, err)
+	allowed := bytes.Repeat([]byte{1}, core.ChecksumLen)
+	require.NoError(t, cfg.AddExitCode(allowed, "cw20-stake"))
+	wasm := fakeWasm{
+		contracts: map[string]uint64{string(contract): 1},
+		codes:     map[uint64][]byte{1: allowed, 2: bytes.Repeat([]byte{2}, core.ChecksumLen)},
+	}
+	inner := &innerWasm{}
+	server := WasmMsgServer{MsgServer: inner, L: New(cfg, nil, ac, nil, wasm, nil)}
+	ctx := sdk.Context{}.WithContext(context.Background()).WithBlockHeight(2)
+	claim := &wasmtypes.MsgExecuteContract{Sender: mustString(t, listed), Contract: mustString(t, contract), Msg: []byte(`{"claim":{}}`)}
+
+	_, err = server.ExecuteContract(ctx, claim)
+	require.NoError(t, err)
+	require.Equal(t, 1, inner.executes)
+
+	// the contract now runs a code whose checksum is not in exit_codes
+	wasm.contracts[string(contract)] = 2
+	res, err := server.ExecuteContract(ctx, claim)
+	require.ErrorIs(t, err, ErrLocked)
+	require.ErrorContains(t, err, `"claim" is not allowed`)
+	require.Nil(t, res)
+	require.Equal(t, 1, inner.executes)
+}

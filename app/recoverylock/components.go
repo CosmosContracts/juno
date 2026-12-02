@@ -102,12 +102,14 @@ func (r MsgServices) RegisterService(sd *grpc.ServiceDesc, ss any) {
 	r.Inner.RegisterService(sd, ss)
 }
 
-// WasmMsgServer runs the cw721 approval check (checkCW721Approval) on a
-// contract execute right before it runs, while the lock is active. The ante
-// handler checks every message of a transaction before the first one runs,
-// so an earlier message of the same transaction can change the owner of the
-// token a later execute moves. An execute that Router has just checked is
-// not checked again.
+// WasmMsgServer checks a contract execute again right before it runs, while
+// the lock is active: the rule of a listed sender (checkRule, whose contract
+// exit rule reads the code checksum the contract runs now) and the cw721
+// approval check (checkCW721Approval). The ante handler checks every message
+// of a transaction before the first one runs, so an earlier message of the
+// same transaction can migrate the contract a later execute calls or change
+// the owner of the token it moves. An execute that Router has just checked
+// is not checked again; Router refuses listed signers.
 type WasmMsgServer struct {
 	wasmtypes.MsgServer
 	L *Lock
@@ -118,6 +120,11 @@ func (s WasmMsgServer) ExecuteContract(goCtx context.Context, msg *wasmtypes.Msg
 	ctx := sdk.UnwrapSDKContext(goCtx)
 	if s.L.active(ctx) {
 		if checked, _ := ctx.Value(dispatchCheckedKey{}).(*wasmtypes.MsgExecuteContract); checked != msg {
+			if sender, err := s.L.AddrBytes(msg.Sender); err == nil && s.L.Cfg.IsListed(sender) {
+				if err := s.L.checkRule(ctx, msg, sender); err != nil {
+					return nil, err
+				}
+			}
 			if err := s.L.checkCW721Approval(ctx, msg); err != nil {
 				return nil, err
 			}

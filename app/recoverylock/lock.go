@@ -99,8 +99,8 @@ func (l *Lock) checkMsg(ctx sdk.Context, msg sdk.Msg, nested bool) (bool, error)
 		if nested {
 			return true, lockedf("listed accounts require a top-level recovery message")
 		}
-		if err := l.Rules.Check(l.Cfg, ctx, sdk.MsgTypeURL(msg), msg, s); err != nil {
-			return true, errorsmod.Wrap(ErrLocked, err.Error())
+		if err := l.checkRule(ctx, msg, s); err != nil {
+			return true, err
 		}
 	}
 	// The stateless contract checks run here; the cw721 approval check,
@@ -123,6 +123,15 @@ func (l *Lock) checkMsg(ctx sdk.Context, msg sdk.Msg, nested bool) (bool, error)
 		}
 	}
 	return involved, nil
+}
+
+// checkRule applies the rule registered for the type of msg to the listed
+// signer.
+func (l *Lock) checkRule(ctx sdk.Context, msg sdk.Msg, signer []byte) error {
+	if err := l.Rules.Check(l.Cfg, ctx, sdk.MsgTypeURL(msg), msg, signer); err != nil {
+		return errorsmod.Wrap(ErrLocked, err.Error())
+	}
+	return nil
 }
 
 // checkDispatch refuses a message with a listed signer in internal dispatch.

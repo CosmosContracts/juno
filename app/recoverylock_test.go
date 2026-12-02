@@ -383,6 +383,102 @@ func (s *recoveryLockSuite) TestContractExitPolicy() {
 	}
 }
 
+// TestContractExitMigratedInTx checks that a listed wallet's claim from a
+// cw20-stake contract whose code checksum is in exit_codes is refused when an
+// earlier message of the same transaction migrates the contract to a code
+// that is not, and runs without that message.
+func (s *recoveryLockSuite) TestContractExitMigratedInTx() {
+	before := s.Ctx // height 1, before activation
+	gov := authtypes.NewModuleAddress(govtypes.ModuleName)
+	ck := wasmkeeper.NewGovPermissionKeeper(s.App.AppKeepers.WasmKeeper)
+	store := func(path string) (uint64, []byte) {
+		code, err := os.ReadFile(path)
+		s.Require().NoError(err)
+		id, sum, err := ck.Create(before, gov, code, &wasmtypes.AccessConfig{Permission: wasmtypes.AccessTypeEverybody})
+		s.Require().NoError(err)
+		return id, sum
+	}
+	// This test uses a real cw20-base v1.1.2 contract
+	// (recoverylock/testdata/cw20_base_v1.1.2.wasm, the cw20_base.wasm release
+	// asset of CosmWasm/cw-plus v1.1.2, sha256
+	// b29237070ebbc51c1130718cf1269d1b7fa4bdebef08edfe491c173e2eb31e4e).
+	tokenCode, _ := store("recoverylock/testdata/cw20_base_v1.1.2.wasm")
+	stakeCode, stakeSum := store("../interchaintest/contracts/cw20_stake.wasm")
+	otherCode, _ := store("../interchaintest/contracts/clock_example_migrate.wasm")
+	s.Require().NoError(s.App.AppKeepers.RecoveryLock.Cfg.AddExitCode(stakeSum, "cw20-stake"))
+
+	adminKey := secp256k1.GenPrivKey()
+	admin := sdk.AccAddress(adminKey.PubKey().Address())
+	listed := s.listed.String()
+	token, _, err := ck.Instantiate(before, tokenCode, gov, nil, []byte(fmt.Sprintf(`{"name":"Token","symbol":"TKN","decimals":6,"initial_balances":[{"address":%q,"amount":"100"}]}`, listed)), "token", nil)
+	s.Require().NoError(err)
+	stake, _, err := ck.Instantiate(before, stakeCode, gov, admin, []byte(fmt.Sprintf(`{"token_address":%q,"unstaking_duration":{"height":1}}`, token.String())), "stake", nil)
+	s.Require().NoError(err)
+	// The wallet stakes and unstakes before activation; the claim matures
+	// one block later.
+	for _, setup := range []struct {
+		contract sdk.AccAddress
+		msg      string
+	}{
+		{token, fmt.Sprintf(`{"send":{"contract":%q,"amount":"100","msg":"eyJzdGFrZSI6e319"}}`, stake.String())},
+		{stake, `{"unstake":{"amount":"100"}}`},
+	} {
+		_, err := ck.Execute(before, setup.contract, s.listed, []byte(setup.msg), nil)
+		s.Require().NoError(err)
+	}
+	for _, addr := range []sdk.AccAddress{admin, s.listed, s.payer} {
+		s.FundAcc(addr, sdk.NewCoins(sdk.NewInt64Coin("ujuno", 10_000_000)))
+	}
+	s.enableFeeMarket()
+	s.Commit()
+
+	balance := func() string {
+		ctx := s.App.NewUncachedContext(false, s.Ctx.BlockHeader())
+		res, err := s.App.AppKeepers.WasmKeeper.QuerySmart(ctx, token, []byte(fmt.Sprintf(`{"balance":{"address":%q}}`, listed)))
+		s.Require().NoError(err)
+		var out struct {
+			Balance string `json:"balance"`
+		}
+		s.Require().NoError(json.Unmarshal(res, &out))
+		return out.Balance
+	}
+	codeOf := func() uint64 {
+		ctx := s.App.NewUncachedContext(false, s.Ctx.BlockHeader())
+		return s.App.AppKeepers.WasmKeeper.GetContractInfo(ctx, stake).CodeID
+	}
+	claim := &wasmtypes.MsgExecuteContract{Sender: listed, Contract: stake.String(), Msg: []byte(`{"claim":{}}`)}
+	migrate := &wasmtypes.MsgMigrateContract{Sender: admin.String(), Contract: stake.String(), CodeID: otherCode, Msg: []byte(`{}`)}
+	deliver := func(keys []cryptotypes.PrivKey, msgs ...sdk.Msg) *abci.ExecTxResult {
+		b := s.App.TxConfig().NewTxBuilder()
+		s.Require().NoError(b.SetMsgs(msgs...))
+		b.SetGasLimit(3_000_000)
+		b.SetFeeAmount(sdk.NewCoins(sdk.NewInt64Coin("ujuno", 300_000)))
+		b.SetFeePayer(s.payer)
+		raw := s.sign(b, keys...)
+		results, err := s.App.FinalizeBlock(&abci.RequestFinalizeBlock{
+			Height: s.Ctx.BlockHeight(), Time: s.Ctx.BlockTime(), Txs: [][]byte{raw},
+		})
+		s.Require().NoError(err)
+		s.Require().Len(results.TxResults, 1)
+		_, err = s.App.Commit()
+		s.Require().NoError(err)
+		ctx := s.App.NewUncachedContext(false, s.Ctx.BlockHeader())
+		s.Ctx = ctx.WithBlockHeight(ctx.BlockHeight() + 1).WithBlockTime(ctx.BlockTime().Add(time.Second))
+		return results.TxResults[0]
+	}
+
+	refused := deliver([]cryptotypes.PrivKey{adminKey, s.TestPrivKeys[0], s.TestPrivKeys[1]}, migrate, claim)
+	s.Require().Equal("recoverylock", refused.Codespace, refused.Log)
+	s.Require().Contains(refused.Log, "message index: 1")
+	s.Require().Contains(refused.Log, `"claim" is not allowed`)
+	s.Require().Equal("0", balance())
+	s.Require().Equal(stakeCode, codeOf())
+
+	included := deliver([]cryptotypes.PrivKey{s.TestPrivKeys[0], s.TestPrivKeys[1]}, claim)
+	s.Require().Zero(included.Code, included.Log)
+	s.Require().Equal("100", balance())
+}
+
 // TestDelegatedRewardsPolicy checks that an unlisted delegate cannot
 // withdraw a listed owner's rewards to anywhere but the owner or the
 // recovery address, on every path a contract execute takes.
