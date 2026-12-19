@@ -65,6 +65,7 @@ import (
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
+	"github.com/CosmosContracts/juno/v31/app/emergency"
 	"github.com/CosmosContracts/juno/v31/wasmbindings"
 	junoburn "github.com/CosmosContracts/juno/v31/x/burn"
 	clockkeeper "github.com/CosmosContracts/juno/v31/x/clock/keeper"
@@ -501,6 +502,9 @@ func NewAppKeepers(
 		panic(fmt.Sprintf("failed to create juno wasmvm: %s", err))
 	}
 	wasmOpts = append(wasmOpts, wasmkeeper.WithWasmEngine(wasmer))
+	// juno-1 halt at 44865567: refuse to run the malicious codes from that
+	// height on. Applied after all other options, so it wraps the final engine.
+	wasmOpts = append(wasmOpts, wasmkeeper.WithWasmEngineDecorator(emergency.WrapWasmEngine))
 
 	// wasmd v0.61: IBCFeeKeeper + PortKeeper + scoped capability keeper dropped;
 	// adds ChannelKeeperV2 between ChannelKeeper and TransferKeeper
