@@ -62,6 +62,7 @@ import (
 	genutiltypes "github.com/cosmos/cosmos-sdk/x/genutil/types"
 
 	junoante "github.com/CosmosContracts/juno/v31/app/ante"
+	"github.com/CosmosContracts/juno/v31/app/emergency"
 	endpoints "github.com/CosmosContracts/juno/v31/app/endpoints"
 	wsendpoints "github.com/CosmosContracts/juno/v31/app/endpoints/websocket"
 	"github.com/CosmosContracts/juno/v31/app/keepers"
@@ -426,7 +427,15 @@ func (app *App) Name() string {
 
 // PreBlocker application updates every pre block
 func (app *App) PreBlocker(ctx sdk.Context, _ *abci.RequestFinalizeBlock) (*sdk.ResponsePreBlock, error) {
-	return app.ModuleManager.PreBlock(ctx)
+	res, err := app.ModuleManager.PreBlock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// juno-1 halt at 44865567: one-time state change before the txs of that block.
+	if err := emergency.ApplyForkLogic(ctx, app.AppKeepers.WasmKeeper); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // BeginBlocker application updates every begin block
